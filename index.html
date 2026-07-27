@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>fans live</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, sans-serif; }
+        body { background-color: #000; color: #fff; overflow: hidden; }
+
+        #setup-screen {
+            position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            background: linear-gradient(135deg, #1e1e1e, #000); z-index: 100;
+        }
+        h1 { font-size: 2.5rem; margin-bottom: 30px; color: #fff; font-weight: 800; font-style: italic; }
+        input {
+            width: 80%; max-width: 300px; padding: 15px; border-radius: 10px;
+            border: none; outline: none; font-size: 1.1rem; text-align: center;
+            margin-bottom: 20px; background: rgba(255,255,255,0.2); color: #fff;
+        }
+        input::placeholder { color: #ccc; }
+        button.start-btn {
+            background-color: #ff3b30; color: white; border: none;
+            padding: 15px 30px; font-size: 1.2rem; border-radius: 25px;
+            font-weight: bold; width: 80%; max-width: 300px;
+        }
+
+        #live-screen { display: none; position: relative; width: 100vw; height: 100vh; }
+        
+        /* 비디오 화면 */
+        #camera-view {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            object-fit: cover; z-index: 0;
+        }
+
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 150px;
+            background: linear-gradient(to bottom, rgba(0,0,0,0.6), transparent); z-index: 1;
+        }
+
+        .top-bar {
+            position: absolute; top: 40px; left: 20px; right: 20px;
+            display: flex; justify-content: space-between; align-items: flex-start; z-index: 10;
+        }
+        .left-area { display: flex; align-items: center; gap: 10px; }
+        .exit-btn {
+            background: rgba(0,0,0,0.5); border: none; color: white;
+            padding: 8px 12px; border-radius: 8px; font-size: 0.9rem; font-weight: bold;
+        }
+        .live-info { display: flex; flex-direction: column; }
+        .live-title { font-weight: bold; font-size: 1.1rem; text-shadow: 1px 1px 2px #000; }
+        .timer { font-size: 0.9rem; color: #ff3b30; font-weight: bold; }
+        
+        .right-area { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+        .viewers {
+            background: rgba(0,0,0,0.5); padding: 5px 10px; border-radius: 12px;
+            font-size: 0.9rem; font-weight: bold; display: flex; align-items: center; gap: 5px;
+        }
+        .btn-group { display: flex; gap: 10px; margin-top: 5px; }
+        .icon-btn {
+            background: rgba(255,255,255,0.2); border: none; color: white;
+            padding: 10px; border-radius: 50%; width: 40px; height: 40px; font-size: 1.2rem;
+            backdrop-filter: blur(5px); display: flex; justify-content: center; align-items: center;
+        }
+
+        #emoji-container {
+            position: absolute; bottom: 50px; right: 20px;
+            width: 60px; height: 300px; z-index: 10; pointer-events: none;
+        }
+        .floating-emoji {
+            position: absolute; bottom: 0; font-size: 2rem;
+            animation: floatUp 2.5s ease-out forwards;
+        }
+        @keyframes floatUp {
+            0% { transform: translateY(0) scale(0.8); opacity: 1; }
+            50% { transform: translateY(-100px) scale(1.2) translateX(-10px); opacity: 0.8; }
+            100% { transform: translateY(-250px) scale(1); opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="setup-screen">
+        <h1>fans live</h1>
+        <input type="text" id="title-input" placeholder="라이브 제목을 입력하세요" autocomplete="off">
+        <button class="start-btn" onclick="askStartLive()">라이브 시작하기</button>
+    </div>
+
+    <div id="live-screen">
+        <!-- autoplay 속성을 빼고 JS에서 강제 실행하도록 변경 -->
+        <video id="camera-view" playsinline webkit-playsinline muted></video>
+        <div class="overlay"></div>
+        
+        <div class="top-bar">
+            <div class="left-area">
+                <button class="exit-btn" onclick="stopLive()">종료</button>
+                <div class="live-info">
+                    <div class="live-title" id="display-title">피아노 연습방</div>
+                    <div class="timer" id="display-timer">00:00:00</div>
+                </div>
+            </div>
+            
+            <div class="right-area">
+                <div class="viewers">👁 <span id="display-viewers">500</span>명</div>
+                <div class="btn-group">
+                    <button class="icon-btn" onclick="flipCamera()">🔄</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="emoji-container"></div>
+    </div>
+
+    <script>
+        let stream;
+        let currentFacingMode = 'user'; 
+        let timerInterval, viewerInterval, emojiInterval;
+        let seconds = 0;
+        let viewerCount = 500;
+        const emojis = ['❤️', '🥰', '🍀'];
+
+        function askStartLive() {
+            const title = document.getElementById('title-input').value;
+            if (!title) {
+                alert("라이브 제목을 입력해줘!");
+                return;
+            }
+            if (confirm(`'${title}'\n라이브를 시작하시겠습니까?`)) {
+                startLive(title);
+            }
+        }
+
+        async function startLive(title) {
+            document.getElementById('setup-screen').style.display = 'none';
+            document.getElementById('live-screen').style.display = 'block';
+            document.getElementById('display-title').innerText = title;
+
+            await startCamera();
+            
+            seconds = 0;
+            viewerCount = 500; 
+            document.getElementById('display-viewers').innerText = "500";
+            
+            timerInterval = setInterval(updateTimer, 1000);
+            viewerInterval = setInterval(updateViewers, 1500); 
+            emojiInterval = setInterval(createEmoji, 600);
+        }
+
+        async function startCamera() {
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+            }
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: currentFacingMode }
+                });
+                const videoEl = document.getElementById('camera-view');
+                videoEl.srcObject = stream;
+                
+                // HTML의 autoplay 대신 자바스크립트로 강제 재생 (전체화면 우회 시도)
+                await videoEl.play(); 
+            } catch (err) {
+                alert("카메라를 켤 수 없습니다. 앱 설정에서 카메라 권한을 허용해주세요.");
+            }
+        }
+
+        function flipCamera() {
+            currentFacingMode = currentFacingMode === 'user' ? 'environment' : 'user';
+            startCamera();
+        }
+
+        function updateTimer() {
+            seconds++;
+            const h = String(Math.floor(seconds / 3600)).padStart(2, '0');
+            const m = String(Math.floor((seconds % 3600) / 60)).padStart(2, '0');
+            const s = String(seconds % 60).padStart(2, '0');
+            document.getElementById('display-timer').innerText = `${h}:${m}:${s}`;
+        }
+
+        function updateViewers() {
+            if (viewerCount < 100000) {
+                viewerCount += Math.floor(Math.random() * 2000) + 1000;
+                if (viewerCount > 100000) viewerCount = 100000;
+            } else {
+                viewerCount = Math.floor(Math.random() * 10001) + 90000; 
+            }
+
+            let displayStr = '';
+            if (viewerCount >= 10000) {
+                let manValue = (viewerCount / 10000).toFixed(1); 
+                if (manValue.endsWith('.0')) {
+                    manValue = manValue.slice(0, -2);
+                }
+                displayStr = manValue + '만';
+            } else {
+                displayStr = viewerCount.toLocaleString(); 
+            }
+
+            document.getElementById('display-viewers').innerText = displayStr;
+        }
+
+        function createEmoji() {
+            const container = document.getElementById('emoji-container');
+            const emojiEl = document.createElement('div');
+            
+            const randomEmoji = emojis[Math.floor(Math.random() * emojis.length)];
+            emojiEl.innerText = randomEmoji;
+            emojiEl.className = 'floating-emoji';
+            
+            emojiEl.style.right = Math.floor(Math.random() * 30) + 'px';
+            container.appendChild(emojiEl);
+
+            setTimeout(() => {
+                emojiEl.remove();
+            }, 2500);
+        }
+
+        function stopLive() {
+            if(confirm("방송을 정말 종료하시겠습니까?")) {
+                clearInterval(timerInterval);
+                clearInterval(viewerInterval);
+                clearInterval(emojiInterval);
+                if (stream) {
+                    stream.getTracks().forEach(track => track.stop());
+                }
+
+                document.getElementById('setup-screen').style.display = 'flex';
+                document.getElementById('live-screen').style.display = 'none';
+                document.getElementById('title-input').value = '';
+                document.getElementById('emoji-container').innerHTML = '';
+            }
+        }
+    </script>
+</body>
+</html>
